@@ -1,7 +1,7 @@
 /**
  * 创作页面 — 灵感输入 + 参数配置 + 开始按钮
  */
-import { useState, useCallback } from 'react'
+import { useState, useCallback, useEffect } from 'react'
 import { motion } from 'framer-motion'
 import { useStore } from '../stores/useStore'
 import { api } from '../api/client'
@@ -100,6 +100,25 @@ export default function CreateTab() {
 
   const totalWords = chapterCount * chapterLength
 
+  // 读取设置页保存的默认章节数与每章字数
+  useEffect(() => {
+    let active = true
+    api.getConfig()
+      .then((cfg) => {
+        if (!active) return
+        const defCount = Number(cfg.default_chapter_count)
+        if (Number.isFinite(defCount) && defCount >= 1 && defCount <= 100) {
+          setChapterCount(Math.round(defCount))
+        }
+        const defLen = Number(cfg.default_chapter_length)
+        if (Number.isFinite(defLen) && defLen >= 500 && defLen <= 20000) {
+          setChapterLength(Math.round(defLen))
+        }
+      })
+      .catch(() => { /* 后端未就绪时保留默认值 */ })
+    return () => { active = false }
+  }, [])
+
   // 填充示例灵感
   const fillExample = useCallback((text: string) => {
     setInspiration(text)
@@ -111,10 +130,9 @@ export default function CreateTab() {
 
     setStarting(true)
     setError(null)
-    resetPipelineState() // 清除上一项目的状态
 
     try {
-      // 先检查流水线是否已在运行
+      // 先检查流水线是否已在运行（必须在 confirm 确认后再重置本地状态，避免用户取消时误清空）
       const status = await api.pipelineStatus()
       if (status.is_running) {
         const confirmed = window.confirm('流水线已在运行中，是否停止当前流水线并启动新的？')
@@ -125,6 +143,8 @@ export default function CreateTab() {
         // 停止当前流水线
         await api.stopPipeline()
       }
+
+      resetPipelineState() // 确认启动后再清除上一项目的状态
 
       await api.startPipeline({
         inspiration: inspiration.trim(),
@@ -140,7 +160,7 @@ export default function CreateTab() {
     } finally {
       setStarting(false)
     }
-  }, [inspiration, chapterCount, chapterLength, setActiveTab, addLog, setError])
+  }, [inspiration, chapterCount, chapterLength, setActiveTab, addLog, setError, resetPipelineState])
 
   return (
     <div className="h-full w-full overflow-y-auto">
@@ -218,7 +238,7 @@ export default function CreateTab() {
                 <Stepper
                   value={chapterCount}
                   min={1}
-                  max={50}
+                  max={100}
                   onChange={setChapterCount}
                   suffix="章"
                 />
@@ -235,8 +255,8 @@ export default function CreateTab() {
                 </div>
                 <Stepper
                   value={chapterLength}
-                  min={1000}
-                  max={10000}
+                  min={500}
+                  max={20000}
                   step={500}
                   onChange={setChapterLength}
                   suffix="字"
@@ -247,7 +267,7 @@ export default function CreateTab() {
 
           {/* 预估信息 */}
           <motion.div variants={itemVariants}>
-            <div className="flex items-center justify-center gap-6 text-xs text-apple-text-muted">
+            <div className="flex items-baseline justify-center gap-2 text-xs text-apple-text-muted">
               <span>预估总字数</span>
               <span className="text-base font-semibold text-apple-text tabular-nums">
                 {totalWords.toLocaleString()}

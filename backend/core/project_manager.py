@@ -157,8 +157,13 @@ def load_all_chapters(project_dir) -> list:
     chapters = []
     meta_files = sorted(chapters_dir.glob("chapter_*_meta.json"))
     for meta_file in meta_files:
-        with open(meta_file, "r", encoding="utf-8") as f:
-            chapters.append(json.load(f))
+        try:
+            with open(meta_file, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                chapters.append(data)
+        except (json.JSONDecodeError, OSError):
+            continue
     return chapters
 
 
@@ -333,16 +338,22 @@ def list_projects() -> list:
         summary_file = d / "summary.json"
         summary = {}
         if summary_file.exists():
-            with open(summary_file, "r", encoding="utf-8") as f:
-                summary = json.load(f)
+            try:
+                with open(summary_file, "r", encoding="utf-8") as f:
+                    loaded = json.load(f)
+                if isinstance(loaded, dict):
+                    summary = loaded
+            except (json.JSONDecodeError, OSError):
+                summary = {}
             # 自动修正：所有章节已生成但状态为 paused → 改为 completed
-            actual_chapters = len(load_all_chapters(d))
-            expected = summary.get("chapters_count") or summary.get("chapter_count", 0)
-            if (expected > 0 and actual_chapters >= expected
-                    and summary.get("status") == "paused"):
-                summary["status"] = "completed"
-                summary.pop("paused_stage", None)
-                save_project_summary(d, summary)
+            if summary:
+                actual_chapters = len(load_all_chapters(d))
+                expected = summary.get("chapters_count") or summary.get("chapter_count", 0)
+                if (expected > 0 and actual_chapters >= expected
+                        and summary.get("status") == "paused"):
+                    summary["status"] = "completed"
+                    summary.pop("paused_stage", None)
+                    save_project_summary(d, summary)
         # 如果 summary 为空，尝试从目录内容推断基本信息
         if not summary:
             chapters = load_all_chapters(d)

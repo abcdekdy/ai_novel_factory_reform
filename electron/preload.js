@@ -5,7 +5,7 @@ const { contextBridge, ipcRenderer } = require('electron')
 
 contextBridge.exposeInMainWorld('electronAPI', {
   platform: process.platform,
-  isPackaged: process.env.NODE_ENV !== 'development',
+  isPackaged: window.location.protocol === 'file:',
   versions: {
     node: process.versions.node,
     electron: process.versions.electron,

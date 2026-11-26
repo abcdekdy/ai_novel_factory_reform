@@ -164,6 +164,8 @@ class QualityEvaluatorAgent(BaseAgent):
             self.log("正在解析评估结果...")
 
             evaluation = self.parse_json_response(result)
+            if not isinstance(evaluation, dict):
+                raise ValueError(f"评估响应格式异常（期望 JSON 对象，得到 {type(evaluation).__name__}）")
 
             # 添加章节索引信息
             evaluation["chapter_index"] = chapter_index
@@ -172,10 +174,21 @@ class QualityEvaluatorAgent(BaseAgent):
             evaluation["content_digest"] = self.content_digest(content)
 
             # ── 合并两层 issues ──────────────────────────────
-            llm_issues = evaluation.get("issues", [])
-            # 给 LLM issues 也打上 source 标记（便于 UI 区分）
-            for issue in llm_issues:
-                issue.setdefault("source", "llm_evaluator")
+            raw_llm_issues = evaluation.get("issues")
+            llm_issues = []
+            if isinstance(raw_llm_issues, list):
+                for issue in raw_llm_issues:
+                    if isinstance(issue, dict):
+                        issue.setdefault("source", "llm_evaluator")
+                        llm_issues.append(issue)
+                    elif isinstance(issue, str) and issue.strip():
+                        llm_issues.append({
+                            "type": "style",
+                            "source": "llm_evaluator",
+                            "description": issue.strip(),
+                            "location": "全章",
+                            "suggestion": "",
+                        })
             merged_issues = rule_issues + llm_issues
             evaluation["issues"] = merged_issues
             evaluation["rule_issues"] = rule_issues

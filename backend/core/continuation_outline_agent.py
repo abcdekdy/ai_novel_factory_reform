@@ -164,14 +164,24 @@ class ContinuationOutlineAgent(BaseAgent):
         self.log(f"调用模型生成第 {start_index}-{end_index} 章续写大纲...")
 
         try:
-            # 使用流式调用，让用户能看到进度（续写 prompt 很大，思考时间长）
+            # 使用流式调用，让用户能看到进度（续写 prompt 很大，思考时间长）。
+            # 节流日志：每增长 ≥200 字或间隔 ≥1.5 秒再打一次，避免每个 token 都刷爆 SSE 队列。
+            import time as _time
+            last_log_state = {"len": 0, "ts": 0.0}
+
+            def _on_stream_progress(full: str):
+                now = _time.monotonic()
+                if len(full) - last_log_state["len"] >= 200 or now - last_log_state["ts"] >= 1.5:
+                    last_log_state["len"] = len(full)
+                    last_log_state["ts"] = now
+                    self.log(f"续写大纲生成中... 已收到 {len(full)} 字")
+
             result = self.call_llm_stream(
                 system_prompt=SYSTEM_PROMPT,
                 user_prompt=user_prompt,
                 temperature=self.temperature,
                 max_tokens=self.max_tokens,
-                on_progress=lambda full: self.log(
-                    f"续写大纲生成中... 已收到 {len(full)} 字"),
+                on_progress=_on_stream_progress,
             )
 
             self.set_progress(70)
@@ -259,13 +269,19 @@ class ContinuationOutlineAgent(BaseAgent):
         # 章节字段
         if not isinstance(outline.get("chapters"), list):
             outline["chapters"] = []
+        outline["chapters"] = [ch for ch in outline["chapters"] if isinstance(ch, dict)]
         if not isinstance(outline.get("character_arcs"), dict):
             outline["character_arcs"] = {}
 
+        actual_count = len(outline["chapters"])
+        outline["outline_meta"]["total_chapters"] = actual_count
+        outline["outline_meta"]["chapter_start"] = start_index
+        outline["outline_meta"]["chapter_end"] = (
+            start_index + actual_count - 1 if actual_count > 0 else start_index + batch_count - 1
+        )
+
         # 修复每章的 chapter_index（确保连续）
         for i, ch in enumerate(outline["chapters"], start=start_index):
-            if not isinstance(ch, dict):
-                continue
             ch["chapter_index"] = i
             ch.setdefault("title", f"第{i}章")
             ch.setdefault("plot_detail", "")

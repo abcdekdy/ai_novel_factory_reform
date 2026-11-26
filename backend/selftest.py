@@ -571,11 +571,15 @@ class ConfigApiTest(unittest.TestCase):
 
     def test_accepts_valid_values(self):
         asyncio.run(self.config_api.update_config({
+            "base_url": "https://api.example.com/",
+            "model": " claude-sonnet-4 ",
             "concurrency": 5,
             "quality_threshold": 7.5,
             "enable_platform_adaptation": False,
         }))
         config = core_config.load_config()
+        self.assertEqual(config["base_url"], "https://api.example.com")
+        self.assertEqual(config["model"], "claude-sonnet-4")
         self.assertEqual(config["concurrency"], 5)
         self.assertEqual(config["quality_threshold"], 7.5)
         self.assertFalse(config["enable_platform_adaptation"])
@@ -644,6 +648,74 @@ class StatusSnapshotTest(unittest.TestCase):
         self.assertTrue(status["reviewing"]["world"])
         self.assertEqual(status["pending"]["world"]["title"], "待审阅")
         self.assertIn("failed_stage", status)
+
+
+# ----------------------------------------------------------------------
+#  11. 补丁模糊匹配 / JSON 数组提取 / 续写失败与重试
+# ----------------------------------------------------------------------
+class RegressionFixesTest(unittest.TestCase):
+    def test_fuzzy_patch_handles_whitespace_and_punctuation(self):
+        content = "前文段落。\n\n主角缓缓抬起头，\n看着远方的星辰，说道：“走吧！”\n后文内容。"
+        anchor = "主角缓缓抬起头,看着远方的星辰,说道:\"走吧!\""
+        new_text, applied, failed, _ = pipeline_mod.NovelPipeline._apply_patches(
+            content,
+            [{"anchor": anchor, "replacement": "主角猛然转身，低声道：“出发！”", "reason": "style"}],
+            chapter_index=1,
+        )
+        self.assertEqual(len(applied), 1)
+        self.assertEqual(failed, [])
+        self.assertIn("前文段落。", new_text)
+        self.assertIn("主角猛然转身，低声道：“出发！”", new_text)
+        self.assertIn("后文内容。", new_text)
+
+    def test_base_agent_parses_json_array_with_prose(self):
+        from core.base_agent import BaseAgent
+        raw = '好的，以下是大纲：\n[{"chapter": 1, "title": "起"}, {"chapter": 2, "title": "承"}]\n以上。'
+        parsed = BaseAgent.parse_json_response(raw)
+        self.assertIsInstance(parsed, list)
+        self.assertEqual(len(parsed), 2)
+        self.assertEqual(parsed[1]["title"], "承")
+
+    def test_repair_truncated_json_ignores_balanced_syntax_error(self):
+        from core.base_agent import BaseAgent
+        # 括号完整闭合但存在语法错误时，不应误当截断去强行删字段
+        self.assertIsNone(BaseAgent._repair_truncated_json('{"a": 1, "b": }'))
+
+    def test_retry_current_stage_supports_quality_evaluation_after_all_failed(self):
+        pl = make_pipeline()
+        pl.world_view = {"title": "t", "chapter_outline": [{"chapter_index": 1, "title": "第一章"}]}
+        pl.outline = {"chapters": [{"chapter_index": 1, "title": "第一章", "plot_detail": "详情" * 10}]}
+        pl.chapters = [{"chapter_index": 1, "status": "error"}]
+        pl._failed_stage = "quality_evaluation"
+        retried = []
+        pl.retry_chapter_generation = lambda: retried.append("chapters") or True
+        self.assertTrue(pl.retry_current_stage())
+        self.assertEqual(retried, ["chapters"])
+
+    def test_continuation_error_does_not_emit_empty_review(self):
+        class FailingContinuationAgent:
+            def __init__(self, *args, **kwargs):
+                self.log_signal = _NullSignal()
+
+            def run(self, _input):
+                return {"error": "API 超时", "chapters": []}
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        project_dir = Path(tmp.name) / "novel"
+        project_dir.mkdir()
+        pm.save_world_view(project_dir, {"title": "书", "chapter_outline": [{"chapter": 1, "title": "一"}]})
+
+        pl = make_pipeline()
+        review_emitted = []
+        pl.signals.continuation_outline_ready.connect(lambda data: review_emitted.append(data))
+        with mock.patch.object(pipeline_mod, "ContinuationOutlineAgent", FailingContinuationAgent):
+            pl.continue_from_project(project_dir, "继续写", batch_chapter_count=3)
+            wait_until(lambda: not pl.is_running)
+
+        self.assertEqual(review_emitted, [])
+        self.assertEqual(pl._failed_stage, "continuation_outline")
+        self.assertFalse(pl.is_running)
 
 
 if __name__ == "__main__":

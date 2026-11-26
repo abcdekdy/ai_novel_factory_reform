@@ -6,6 +6,7 @@ export type PipelineStage =
   | 'idle'
   | 'world_building'
   | 'outline_generation'
+  | 'continuation_outline'
   | 'chapter_generation'
   | 'quality_evaluation'
   | 'revision'

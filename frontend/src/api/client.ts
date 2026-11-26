@@ -67,6 +67,9 @@ export const api = {
   retryOutline: () =>
     request<{ ok: boolean }>('/api/pipeline/retry-outline', { method: 'POST' }),
 
+  retryContinuation: () =>
+    request<{ ok: boolean }>('/api/pipeline/retry-continuation', { method: 'POST' }),
+
   retryPipeline: () =>
     request<{ ok: boolean }>('/api/pipeline/retry', { method: 'POST' }),
 

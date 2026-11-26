@@ -45,10 +45,11 @@ npm run build
 
 ## 版本与发布
 
-- **当前版本**：`2.2.1`（2026-10-31）
+- **当前版本**：`2.2.2`（2026-11-26）
 - **仓库**：https://github.com/abcdekdy/ai_novel_factory_reform （默认分支 `master`）
 - **版本号需三处同步**：根 `package.json`、`frontend/package.json`、`backend/main.py`（`FastAPI(version=...)` 与 `/api/health`）。lockfile 顶部的根版本仅在必要时同步。
 - **版本历史**：
+  - `2.2.2`：全面排查修复（配置保存 `base_url`/`model`、打包态 CORS、补丁模糊匹配、续写异常与重试、SSE/Electron 边界）+ UI 冲突清理 + 37 项后端自检
   - `2.2.1`：修复中文/全角路径导致 Electron 崩溃；绿色版目录名改纯英文；新增 `启动绿色版.bat` / `dev-ascii.bat`
   - `2.2.0`：深度审计修复（计数/续写/审阅/开销）+ 32 项后端自检 + README 重写
   - `2.1.1`：应用图标
@@ -576,6 +577,30 @@ backend/         — FastAPI + Python 核心
     - 后续调整（按用户反馈）：安装位置从 `%LOCALAPPDATA%\AINovelFactory\app` 改为桌面 `AI-Novel-Factory`，并在文件夹内附 `使用说明.txt`；开发镜像从 `%LOCALAPPDATA%\AINovelFactoryDev` 改为 `%USERPROFILE%\AI-Novel-Factory-Dev`，避免"藏在 AppData 里找不到"。
     - 验证：在桌面 `AI-Novel-Factory` 启动新构建，窗口标题“AI 小说工厂”、自带后端 `/api/health` 返回 2.2.1、`config.json` 与 2 个历史项目可见；桌面快捷方式可正常打开。
     - 文件：`package_portable.py`、`启动绿色版.bat`（新增）、`dev-ascii.bat`（新增）、`build-portable.bat`、`README.md`、`CLAUDE.md`
+
+### 2026-11-26 全面排查修复与 UI 冲突清理（2.2.2）
+
+54. **配置保存漏写 `base_url` / `model` 与打包态 CORS**
+    - 问题：`PUT /api/config` 校验了 `base_url`/`model` 却写入 `body` 并在循环里跳过，导致永远无法落盘；`main.py` CORS 仅放行 localhost:5173，Electron 打包态 `file://`（`Origin: null`）预检会被拦
+    - 修复：校验后直接写回 `config`；CORS 白名单补充 `"null"`
+    - 文件：`backend/api/config.py`、`backend/main.py`
+
+55. **流水线核心与解析边界修复**
+    - 问题：`_fuzzy_find` 遇空白符死停且替换切片错位；整章重写兜底后误触发 `applied_count == 0` 提前收敛、未改动正文仍白跑重评；续写大纲失败不报错反弹空审阅框；全章失败后 `quality_evaluation` 与 `continuation_outline` 无法重试；`_maybe_finalize_chapters` 存在锁外竞态；`stop()` 不通知前端；`base_agent` 截断修复缩进错误且无法从带前后文响应提取 JSON 数组；续写流式日志逐 token 刷爆 SSE 队列；`EventBroker` 队列满丢新不丢旧；`resume`/`continue` 缺少 409 冲突检测
+    - 修复：重写 `_fuzzy_find_span` 精确区间替换；按 `content_changed` 判重评与收敛；续写大纲检查 error/空章节并新增 `retry_continuation_outline()` 与 `POST /api/pipeline/retry-continuation`；`retry_current_stage` 兼容 `quality_evaluation`/`continuation_outline`；收尾加锁；`stop()` 发 `{"stopped": true}`；修复 JSON 数组提取与截断栈缩进；流式日志节流；SSE 队列满丢弃最旧事件；`project_manager` 与 `quality_agent`/`outline_agent` 增加损坏 JSON/字段类型容错
+    - 文件：`backend/core/pipeline.py`、`backend/api/pipeline.py`、`backend/api/events.py`、`backend/api/projects.py`、`backend/core/base_agent.py`、`backend/core/continuation_outline_agent.py`、`backend/core/outline_agent.py`、`backend/core/quality_agent.py`、`backend/core/project_manager.py`
+
+56. **Electron 与启动脚本修复**
+    - 问题：单实例锁放在 `app.whenReady()` 之后导致第二实例仍拉后端；`killProcessOnPort` 的 `findstr ":5173"` 可能误杀 `:51730`；`preload.js` 的 `isPackaged` 依赖 `NODE_ENV`；`dev.bat` 的 `timeout` 在 Git Bash PATH 下冲突
+    - 修复：单实例锁前置包裹 `whenReady()`；端口匹配加尾部空格；用 `window.location.protocol === 'file:'` 判定 `isPackaged`；`dev.bat` 显式调用 `%SystemRoot%\System32\timeout.exe`
+    - 文件：`electron/main.js`、`electron/preload.js`、`dev.bat`
+
+57. **前端链路断口与 UI 冲突全面清理**
+    - 问题：`index.css` 顶层 `*` 重置与 Tailwind 层叠冲突；`App.tsx` 错误条与 3 个审阅横幅同坐标重叠且审阅弹窗可并发叠层；`Sidebar` Tooltip 被 `<main>` 层叠上下文遮挡；续写大纲撑出第 7 张卡片破坏 3×2 网格；阶段切换强抢 Tab；新生成项目无 `currentProject` 无法直接导出；`CreateTab`/`ProjectsTab` 取消 confirm 前已误清状态；`PreviewTab` 章节双滚动条、无大纲白屏、成功提示渲染成红框；审阅弹窗 `sticky` 穿透与阻塞 `alert()`；`CreateTab` 与 `SettingsTab` 参数范围/默认值脱节
+    - 修复：重置迁入 `@layer base`；通知改为居中堆叠容器、审阅弹窗互斥；侧边栏加 `relative z-30` 与待审阅角标；续写大纲映射「大纲生成」卡片、同步 `revision_ready` 正文与 `currentProject`；三个审阅弹窗改为 Flex 三段布局 + 内联报错 + 续写重生成；修复各 Tab 布局/滚动/空态/交互冲突
+    - 文件：`frontend/index.html`、`frontend/src/styles/index.css`、`frontend/src/App.tsx`、`frontend/src/stores/useStore.ts`、`frontend/src/stores/useSSE.ts`、`frontend/src/api/client.ts`、`frontend/src/types/index.ts`、`frontend/src/components/*.tsx`、`frontend/src/pages/*.tsx`
+
+**验证**：`backend/selftest.py` 扩充至 37 项全部通过；FastAPI `/api/health`、`/api/pipeline/state` 与 `Origin: null` CORS 预检通过；`npx tsc --noEmit` 与 `npm run build` 通过。
 
 ## 开发规范
 

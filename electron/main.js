@@ -172,8 +172,8 @@ function killProcessOnPort(port) {
 
   const { execSync } = require('child_process')
   try {
-    // 查找占用端口的 PID
-    const output = execSync(`netstat -ano | findstr ":${port}" | findstr "LISTENING"`, { encoding: 'utf-8' })
+    // 查找占用端口的 PID（加尾部空格，避免 :5173 误匹配 :51730）
+    const output = execSync(`netstat -ano | findstr ":${port} " | findstr "LISTENING"`, { encoding: 'utf-8' })
     const lines = output.trim().split('\n')
     for (const line of lines) {
       const parts = line.trim().split(/\s+/)
@@ -293,37 +293,7 @@ function buildBackendErrorHint() {
     `请关闭占用该端口的程序后重试。`
 }
 
-app.whenReady().then(async () => {
-  // 先等后端就绪再开窗：本地后端通常 1-3 秒起好，
-  // 这样用户看到界面时它已经可用，不会出现首屏接口全红。
-  const ready = await startPythonBackend()
-  if (!ready) {
-    dialog.showErrorBox('AI 小说工厂 — 后端启动失败', buildBackendErrorHint())
-    app.quit()
-    return
-  }
-
-  createWindow()
-
-  app.on('activate', async () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
-      if (!(await checkBackendRunning())) {
-        await startPythonBackend()
-      }
-      createWindow()
-    }
-  })
-})
-
-app.on('before-quit', () => {
-  stopPythonBackend()
-  // 开发模式下清理 Vite 前端进程
-  if (isDev) {
-    killProcessOnPort(5173)
-  }
-})
-
-// 防止多实例
+// 防止多实例：必须在 app.whenReady() 之前检查，否则第二个实例仍会尝试拉起后端/开窗
 const gotLock = app.requestSingleInstanceLock()
 if (!gotLock) {
   app.quit()
@@ -334,4 +304,34 @@ if (!gotLock) {
       mainWindow.focus()
     }
   })
+
+  app.whenReady().then(async () => {
+    // 先等后端就绪再开窗：本地后端通常 1-3 秒起好，
+    // 这样用户看到界面时它已经可用，不会出现首屏接口全红。
+    const ready = await startPythonBackend()
+    if (!ready) {
+      dialog.showErrorBox('AI 小说工厂 — 后端启动失败', buildBackendErrorHint())
+      app.quit()
+      return
+    }
+
+    createWindow()
+
+    app.on('activate', async () => {
+      if (BrowserWindow.getAllWindows().length === 0) {
+        if (!(await checkBackendRunning())) {
+          await startPythonBackend()
+        }
+        createWindow()
+      }
+    })
+  })
 }
+
+app.on('before-quit', () => {
+  stopPythonBackend()
+  // 开发模式下清理 Vite 前端进程
+  if (isDev) {
+    killProcessOnPort(5173)
+  }
+})

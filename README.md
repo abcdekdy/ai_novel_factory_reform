@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <b>当前版本：2.2.1</b> · <a href="https://github.com/abcdekdy/ai_novel_factory_reform">GitHub 仓库</a>
+  <b>当前版本：2.2.2</b> · <a href="https://github.com/abcdekdy/ai_novel_factory_reform">GitHub 仓库</a>
 </p>
 
 ---
@@ -446,7 +446,7 @@ npm run build
 主要端点：
 
 - 配置：`GET/PUT /api/config`、`POST /api/config/test-connection`
-- 流水线：`POST /api/pipeline/start|resume|continue|pause|stop|retry|retry-world-view|retry-outline`、`POST /api/pipeline/confirm-world-view|confirm-outline|confirm-continuation`、`GET /api/pipeline/status|state`
+- 流水线：`POST /api/pipeline/start|resume|continue|pause|stop|retry|retry-world-view|retry-outline|retry-continuation`、`POST /api/pipeline/confirm-world-view|confirm-outline|confirm-continuation`、`GET /api/pipeline/status|state`
 - 项目：`GET /api/projects`、`GET /api/projects/{name}/{summary|world-view|outline|chapters|batches}`、`POST /api/projects/{name}/export/{txt|markdown}`、`DELETE /api/projects/{name}`
 
 调试建议：
@@ -568,6 +568,7 @@ npm run build
 
 | 版本 | 日期 | 主要内容 |
 |---|---|---|
+| **2.2.2** | 2026-11-26 | 修复配置保存漏写 `base_url`/`model`、打包态 CORS、补丁模糊匹配、续写失败处理与重试、SSE/Electron 边界问题；全面修复 UI 层叠/弹窗/滚动/导航/表单冲突；后端自检扩充至 37 项 |
 | **2.2.1** | 2026-10-31 | 修复中文/全角路径导致 Electron 无法启动：绿色版目录改为纯英文、新增 `启动绿色版.bat` 与 `dev-ascii.bat`、README 补充路径要求 |
 | 2.2.0 | 2026-10-31 | 深度审计修复：章节计数/续写键位、世界观审阅丢字段、项目库字段层级、适配落盘、章节提示词、配置校验、审阅重开与状态回填、预览页字段；新增 32 项后端自检 |
 | 2.1.1 | 2026-09-30 | 应用图标（窗口 + exe PE 资源） |

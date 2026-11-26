@@ -144,8 +144,25 @@ class BaseAgent:
             if result is not None:
                 return result
 
-        # 策略 4：从第一个 '{' 起，逐步尝试至文本末尾
-        start = text.find('{')
+        # 策略 4：从第一个顶层容器（'[' 或 '{'）起，逐步尝试至文本末尾
+        obj_start = text.find('{')
+        arr_start = text.find('[')
+
+        # 如果响应是 JSON 数组（如 WorldBuilderAgent 的章节大纲）且前后有说明文字，
+        # 必须优先提取 '[' ... ']'，否则只搜 '{' 会把整份数组截成单个章节对象。
+        if arr_start != -1 and (obj_start == -1 or arr_start < obj_start):
+            arr_end = text.rfind(']')
+            if arr_end > arr_start:
+                result = _try_parse(text[arr_start:arr_end + 1])
+                if result is not None:
+                    return result
+            repaired_arr = BaseAgent._repair_truncated_json(text[arr_start:])
+            if repaired_arr is not None:
+                result = _try_parse(repaired_arr)
+                if result is not None:
+                    return result
+
+        start = obj_start
         if start == -1:
             BaseAgent._dump_failed_response(text)
             raise ValueError(f"响应中未找到 JSON 对象:\n{text[:200]}...")
@@ -260,9 +277,9 @@ class BaseAgent:
                 separator_positions.append(i)
                 if ch in '{[':
                     depth_stack.append(ch)
-                elif ch in '}]':
-                    if depth_stack:
-                        depth_stack.pop()
+            elif ch in '}]':
+                if depth_stack:
+                    depth_stack.pop()
 
         # 如果所有容器都闭合但仍解析失败，说明不是截断而是语法错误
         if not depth_stack and not in_string:

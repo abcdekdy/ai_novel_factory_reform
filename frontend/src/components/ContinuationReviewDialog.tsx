@@ -3,7 +3,7 @@
  */
 import { useEffect, useState } from 'react'
 import { motion } from 'framer-motion'
-import { X, FileText, ShieldCheck, Save, Sparkles } from 'lucide-react'
+import { X, FileText, ShieldCheck, Save, Sparkles, RefreshCw, AlertCircle } from 'lucide-react'
 import { api } from '../api/client'
 import type { Outline, OutlineChapter } from '../types'
 
@@ -28,11 +28,18 @@ export default function ContinuationReviewDialog({ outline, onClose, onConfirmed
   const [chapters, setChapters] = useState<OutlineChapter[]>(outline.chapters ?? [])
   const consistencyRules = outline.consistency_rules ?? []
   const [saving, setSaving] = useState(false)
+  const [regenerating, setRegenerating] = useState(false)
+  const [errorMsg, setErrorMsg] = useState<string | null>(null)
 
   const meta = outline.outline_meta ?? {}
   const rangeText = meta.chapter_start
     ? `第 ${meta.chapter_start}–${meta.chapter_end ?? meta.chapter_start} 章`
     : `共 ${chapters.length} 章`
+
+  useEffect(() => {
+    setChapters(outline.chapters ?? [])
+    setErrorMsg(null)
+  }, [outline])
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
@@ -46,8 +53,21 @@ export default function ContinuationReviewDialog({ outline, onClose, onConfirmed
     setChapters((prev) => prev.map((ch, i) => (i === idx ? { ...ch, [field]: value } : ch)))
   }
 
+  const handleRegenerate = async () => {
+    setRegenerating(true)
+    setErrorMsg(null)
+    try {
+      await api.retryContinuation()
+      onConfirmed()
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : '重新生成失败')
+      setRegenerating(false)
+    }
+  }
+
   const handleConfirm = async () => {
     setSaving(true)
+    setErrorMsg(null)
     try {
       await api.confirmContinuation({
         // 必须带上 outline_meta：章节范围、批次号都在里面，丢了后端会 KeyError
@@ -55,7 +75,7 @@ export default function ContinuationReviewDialog({ outline, onClose, onConfirmed
       })
       onConfirmed()
     } catch (err) {
-      alert(err instanceof Error ? err.message : '确认失败')
+      setErrorMsg(err instanceof Error ? err.message : '确认失败')
     } finally {
       setSaving(false)
     }
@@ -63,20 +83,20 @@ export default function ContinuationReviewDialog({ outline, onClose, onConfirmed
 
   return (
     <motion.div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4 backdrop-blur-sm"
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       onClick={onClose}
     >
       <motion.div
-        className="relative w-full max-w-2xl max-h-[85vh] overflow-y-auto rounded-apple-xl glass-heavy shadow-apple-lg"
+        className="relative flex w-full max-w-2xl max-h-[85vh] flex-col overflow-hidden rounded-apple-xl glass-heavy shadow-apple-lg"
         variants={cardVariants}
         initial="hidden"
         animate="visible"
         onClick={(e) => e.stopPropagation()}
       >
         {/* 头部 */}
-        <div className="sticky top-0 z-10 flex items-center justify-between border-b border-black/5 bg-white/85 px-6 py-4 backdrop-blur">
+        <div className="shrink-0 flex items-center justify-between border-b border-black/5 bg-white/85 px-6 py-4 backdrop-blur">
           <div className="flex items-center gap-2">
             <Sparkles className="h-5 w-5 text-apple-blue" />
             <h2 className="text-lg font-semibold text-apple-text">审阅续写大纲</h2>
@@ -91,8 +111,19 @@ export default function ContinuationReviewDialog({ outline, onClose, onConfirmed
           </button>
         </div>
 
+        {/* 内联错误提示 */}
+        {errorMsg && (
+          <div className="shrink-0 mx-6 mt-4 flex items-center gap-2 rounded-apple bg-apple-error/10 px-3.5 py-2.5 text-sm text-apple-error">
+            <AlertCircle size={15} className="shrink-0" />
+            <span className="flex-1 select-text">{errorMsg}</span>
+            <button onClick={() => setErrorMsg(null)} className="opacity-70 hover:opacity-100">
+              <X size={14} />
+            </button>
+          </div>
+        )}
+
         {/* 内容 */}
-        <div className="space-y-6 px-6 py-5">
+        <div className="flex-1 overflow-y-auto space-y-6 px-6 py-5">
           {outline.batch_guidance ? (
             <div className="rounded-apple border border-apple-blue/20 bg-apple-blue/5 px-4 py-3 text-sm text-apple-text-secondary">
               <span className="font-medium text-apple-text">续写指引：</span>
@@ -156,21 +187,31 @@ export default function ContinuationReviewDialog({ outline, onClose, onConfirmed
         </div>
 
         {/* 底部 */}
-        <div className="sticky bottom-0 flex items-center justify-between gap-3 border-t border-black/5 bg-white/85 px-6 py-4 backdrop-blur">
+        <div className="shrink-0 flex items-center justify-between gap-3 border-t border-black/5 bg-white/85 px-6 py-4 backdrop-blur">
           <button
             onClick={onClose}
             className="rounded-apple-sm border border-black/10 bg-white/70 px-4 py-2 text-sm font-medium text-apple-text-secondary transition-colors hover:bg-white"
           >
             稍后审阅
           </button>
-          <button
-            onClick={handleConfirm}
-            disabled={saving}
-            className="inline-flex items-center gap-1.5 rounded-apple-sm bg-apple-blue px-4 py-2 text-sm font-medium text-white shadow-apple transition-colors hover:bg-apple-blue-hover disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            <Save className="h-4 w-4" />
-            {saving ? '保存中…' : '确认并开始生成'}
-          </button>
+          <div className="flex items-center gap-3">
+            <button
+              onClick={handleRegenerate}
+              disabled={regenerating || saving}
+              className="inline-flex items-center gap-1.5 rounded-apple-sm border border-apple-warning/40 bg-apple-warning/10 px-4 py-2 text-sm font-medium text-apple-warning transition-colors hover:bg-apple-warning/20 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              <RefreshCw className={`h-4 w-4 ${regenerating ? 'animate-spin' : ''}`} />
+              {regenerating ? '生成中…' : '重新生成'}
+            </button>
+            <button
+              onClick={handleConfirm}
+              disabled={saving || regenerating}
+              className="inline-flex items-center gap-1.5 rounded-apple-sm bg-apple-blue px-4 py-2 text-sm font-medium text-white shadow-apple transition-colors hover:bg-apple-blue-hover disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              <Save className="h-4 w-4" />
+              {saving ? '保存中…' : '确认并开始生成'}
+            </button>
+          </div>
         </div>
       </motion.div>
     </motion.div>

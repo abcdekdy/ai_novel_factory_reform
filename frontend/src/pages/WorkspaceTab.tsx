@@ -34,6 +34,17 @@ const AGENT_ICONS: Record<string, LucideIcon> = {
   '多平台适配': Monitor,
 }
 
+// 阶段英文键 → 中文展示名
+const STAGE_LABELS: Record<string, string> = {
+  world_building: '世界观构建',
+  outline_generation: '大纲生成',
+  continuation_outline: '续写大纲生成',
+  chapter_generation: '章节生成',
+  quality_evaluation: '质量评估',
+  revision: '回流修订',
+  adaptation: '多平台适配',
+}
+
 // 状态配置
 const STATUS_CONFIG: Record<AgentStatus, { color: string; bg: string; label: string; icon: LucideIcon }> = {
   idle: { color: 'text-apple-text-muted', bg: 'bg-black/5', label: '等待中', icon: Clock },
@@ -208,6 +219,13 @@ export default function WorkspaceTab() {
   const handleStop = useCallback(async () => {
     try {
       await api.stopPipeline()
+      useStore.setState({
+        isRunning: false,
+        currentStage: 'idle',
+        pendingWorldView: null,
+        pendingOutline: null,
+        pendingContinuationOutline: null,
+      })
       addLog({ source: 'Pipeline', message: '流水线已强制停止' })
     } catch (err) {
       const msg = err instanceof Error ? err.message : '停止失败'
@@ -217,9 +235,9 @@ export default function WorkspaceTab() {
   }, [addLog, setError])
 
   return (
-    <div className="h-full w-full flex flex-col overflow-hidden">
+    <div className="h-full w-full flex flex-col overflow-y-auto">
       {/* 顶部：标题 + 进度 */}
-      <div className="shrink-0 px-8 pt-8 pb-4">
+      <div className="shrink-0 px-8 pt-6 pb-3">
         <motion.div
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
@@ -274,7 +292,7 @@ export default function WorkspaceTab() {
       </div>
 
       {/* 日志控制台 */}
-      <div className="flex-1 mx-8 mb-4 rounded-apple-lg overflow-hidden flex flex-col min-h-0">
+      <div className="flex-1 mx-8 mb-4 rounded-apple-lg overflow-hidden flex flex-col min-h-[160px]">
         {/* 控制台标题 */}
         <div className="shrink-0 flex items-center justify-between px-4 py-2.5 bg-apple-text">
           <div className="flex items-center gap-2">
@@ -312,26 +330,42 @@ export default function WorkspaceTab() {
       <div className="shrink-0 px-8 pb-6">
         {isRunning ? (
           waitingReview ? (
-            <motion.button
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              whileHover={{ scale: 1.01 }}
-              whileTap={{ scale: 0.99 }}
-              onClick={() => showReview(waitingReview)}
-              title="打开审阅对话框"
-              className="w-full py-3 rounded-apple-lg border border-apple-blue/40
-                text-apple-blue font-medium bg-apple-blue/5
-                hover:bg-apple-blue/10 transition-colors
-                flex items-center justify-center gap-2"
-            >
-              <motion.div
-                animate={{ scale: [1, 1.2, 1] }}
-                transition={{ duration: 1.5, repeat: Infinity }}
+            <div className="flex gap-2">
+              <motion.button
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                whileHover={{ scale: 1.01 }}
+                whileTap={{ scale: 0.99 }}
+                onClick={() => showReview(waitingReview)}
+                title="打开审阅对话框"
+                className="flex-1 py-3 rounded-apple-lg border border-apple-blue/40
+                  text-apple-blue font-medium bg-apple-blue/5
+                  hover:bg-apple-blue/10 transition-colors
+                  flex items-center justify-center gap-2"
               >
-                {waitingReview === 'world' ? <BookOpen size={16} /> : <PenTool size={16} />}
-              </motion.div>
-              <span>{waitingLabel[waitingReview]} — 点击打开</span>
-            </motion.button>
+                <motion.div
+                  animate={{ scale: [1, 1.2, 1] }}
+                  transition={{ duration: 1.5, repeat: Infinity }}
+                >
+                  {waitingReview === 'world' ? <BookOpen size={16} /> : <PenTool size={16} />}
+                </motion.div>
+                <span>{waitingLabel[waitingReview]} — 点击打开</span>
+              </motion.button>
+              <motion.button
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                whileHover={{ scale: 1.01 }}
+                whileTap={{ scale: 0.98 }}
+                onClick={handleStop}
+                className="py-3 px-4 rounded-apple-lg border border-apple-error/40
+                  text-apple-error font-medium
+                  hover:bg-apple-error/10 transition-colors
+                  flex items-center justify-center gap-2"
+              >
+                <X size={16} />
+                <span>停止</span>
+              </motion.button>
+            </div>
           ) : (
             <div className="space-y-2">
               {/* 长时间等待模型时给个明确提示（日志里"调用模型/生成中"类消息） */}
@@ -383,13 +417,15 @@ export default function WorkspaceTab() {
             animate={{ opacity: 1, y: 0 }}
             className="space-y-2"
           >
-            <div className="w-full py-3 rounded-apple-lg border border-apple-error/40
+            <div className="w-full px-4 py-3 rounded-apple-lg border border-apple-error/40
               text-apple-error bg-apple-error/5
-              flex items-center justify-center gap-2 text-sm"
+              flex items-center justify-center gap-2 text-sm select-text"
             >
-              <AlertCircle size={16} />
+              <AlertCircle size={16} className="shrink-0" />
               <span>
-                {pipelineError.stage ? `[${pipelineError.stage}] ` : ''}
+                {pipelineError.stage
+                  ? `[${STAGE_LABELS[pipelineError.stage] || pipelineError.stage}] `
+                  : ''}
                 {pipelineError.message}
               </span>
             </div>

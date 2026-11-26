@@ -7,7 +7,7 @@
  */
 import { useEffect, useState } from 'react'
 import { motion } from 'framer-motion'
-import { X, BookOpen, Users, Wand2, ListOrdered, Save, RefreshCw, Landmark } from 'lucide-react'
+import { X, BookOpen, Users, Wand2, ListOrdered, Save, RefreshCw, Landmark, AlertCircle } from 'lucide-react'
 import { api } from '../api/client'
 import type { Character, OutlineChapter, WorldView } from '../types'
 
@@ -70,6 +70,41 @@ export default function WorldViewReviewDialog({ worldView, onClose, onConfirmed 
 
   const [saving, setSaving] = useState(false)
   const [regenerating, setRegenerating] = useState(false)
+  const [errorMsg, setErrorMsg] = useState<string | null>(null)
+
+  useEffect(() => {
+    const d = worldView.world_view ?? {}
+    const f = worldView.story_framework ?? {}
+    setTitle(asString(worldView.title))
+    setGenre(asString(worldView.genre))
+    setSummary(asString(worldView.summary) || asString(worldView.setting))
+    setEra(asString(d.era))
+    setLocation(asString(d.location))
+    setRules(asString(d.rules) || asString(worldView.magic_system))
+    setFactions(Array.isArray(d.factions) ? d.factions.join('、') : '')
+    setHistory(asString(d.history))
+    setPremise(asString(f.premise))
+    setConflict(asString(f.conflict))
+    setClimax(asString(f.climax))
+    setEndingType(asString(f.ending_type))
+    setCharacters(
+      (worldView.characters ?? []).map((c) => ({
+        ...c,
+        name: asString(c.name),
+        role: asString(c.role),
+        desc: asString(c.desc) || asString(c.description),
+        ability: asString(c.ability),
+      })),
+    )
+    setChapterOutline(
+      (worldView.chapter_outline ?? []).map((ch) => ({
+        ...ch,
+        title: asString(ch.title),
+        summary: asString(ch.summary) || asString(ch.plot_detail),
+      })),
+    )
+    setErrorMsg(null)
+  }, [worldView])
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
@@ -89,17 +124,19 @@ export default function WorldViewReviewDialog({ worldView, onClose, onConfirmed 
 
   const handleRegenerate = async () => {
     setRegenerating(true)
+    setErrorMsg(null)
     try {
       await api.retryWorldView()
       onConfirmed()
     } catch (err) {
-      alert(err instanceof Error ? err.message : '重新生成失败')
+      setErrorMsg(err instanceof Error ? err.message : '重新生成失败')
       setRegenerating(false)
     }
   }
 
   const handleConfirm = async () => {
     setSaving(true)
+    setErrorMsg(null)
     try {
       // 以原始对象为基底合并，保住所有没被编辑的字段（含未知扩展字段）
       const reviewed: Record<string, unknown> = {
@@ -140,7 +177,7 @@ export default function WorldViewReviewDialog({ worldView, onClose, onConfirmed 
       await api.confirmWorldView({ world_view: reviewed })
       onConfirmed()
     } catch (err) {
-      alert(err instanceof Error ? err.message : '确认失败')
+      setErrorMsg(err instanceof Error ? err.message : '确认失败')
     } finally {
       setSaving(false)
     }
@@ -148,20 +185,20 @@ export default function WorldViewReviewDialog({ worldView, onClose, onConfirmed 
 
   return (
     <motion.div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4 backdrop-blur-sm"
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       onClick={onClose}
     >
       <motion.div
-        className="relative w-full max-w-2xl max-h-[85vh] overflow-y-auto rounded-apple-xl glass-heavy shadow-apple-lg"
+        className="relative flex w-full max-w-2xl max-h-[85vh] flex-col overflow-hidden rounded-apple-xl glass-heavy shadow-apple-lg"
         variants={cardVariants}
         initial="hidden"
         animate="visible"
         onClick={(e) => e.stopPropagation()}
       >
         {/* 头部 */}
-        <div className="sticky top-0 z-10 flex items-center justify-between border-b border-black/5 bg-white/85 px-6 py-4 backdrop-blur">
+        <div className="shrink-0 flex items-center justify-between border-b border-black/5 bg-white/85 px-6 py-4 backdrop-blur">
           <div className="flex items-center gap-2">
             <BookOpen className="h-5 w-5 text-apple-blue" />
             <h2 className="text-lg font-semibold text-apple-text">审阅世界观</h2>
@@ -176,8 +213,19 @@ export default function WorldViewReviewDialog({ worldView, onClose, onConfirmed 
           </button>
         </div>
 
+        {/* 内联错误提示 */}
+        {errorMsg && (
+          <div className="shrink-0 mx-6 mt-4 flex items-center gap-2 rounded-apple bg-apple-error/10 px-3.5 py-2.5 text-sm text-apple-error">
+            <AlertCircle size={15} className="shrink-0" />
+            <span className="flex-1 select-text">{errorMsg}</span>
+            <button onClick={() => setErrorMsg(null)} className="opacity-70 hover:opacity-100">
+              <X size={14} />
+            </button>
+          </div>
+        )}
+
         {/* 内容 */}
-        <div className="space-y-6 px-6 py-5">
+        <div className="flex-1 overflow-y-auto space-y-6 px-6 py-5">
           <div className="grid grid-cols-2 gap-4">
             <div>
               <label className={LABEL_CLASS}>作品标题</label>
@@ -307,7 +355,7 @@ export default function WorldViewReviewDialog({ worldView, onClose, onConfirmed 
         </div>
 
         {/* 底部 */}
-        <div className="sticky bottom-0 flex items-center justify-between gap-3 border-t border-black/5 bg-white/85 px-6 py-4 backdrop-blur">
+        <div className="shrink-0 flex items-center justify-between gap-3 border-t border-black/5 bg-white/85 px-6 py-4 backdrop-blur">
           <button
             onClick={onClose}
             className="rounded-apple-sm border border-black/10 bg-white/70 px-4 py-2 text-sm font-medium text-apple-text-secondary transition-colors hover:bg-white"

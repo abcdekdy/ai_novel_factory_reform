@@ -21,7 +21,7 @@ start "ViteFrontend" /B /D "%PROJECT%\frontend" cmd /c "npm run dev"
 
 echo.
 echo [WAIT] Vite starting (5s)...
-timeout /t 5 /nobreak >nul
+"%SystemRoot%\System32\timeout.exe" /t 5 /nobreak >nul
 
 echo.
 echo [2/2] Starting Electron (Python backend will be managed by Electron)...
@@ -33,11 +33,11 @@ npx electron .
 echo.
 echo --- Electron closed, cleanup ---
 
-for /f "tokens=5" %%a in ('netstat -ano ^| findstr ":5173" ^| findstr "LISTENING"') do (
+for /f "tokens=5" %%a in ('netstat -ano ^| findstr ":5173 " ^| findstr "LISTENING"') do (
     taskkill /PID %%a /F >nul 2>&1
     echo Killed process on port 5173 (PID: %%a)
 )
 
 echo Done. Press any key to exit.
-timeout /t 2 /nobreak >nul
+"%SystemRoot%\System32\timeout.exe" /t 2 /nobreak >nul
 exit

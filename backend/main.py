@@ -40,7 +40,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="AI 小说工厂 API",
-    version="2.2.1",
+    version="2.2.2",
     lifespan=lifespan,
 )
 
@@ -58,10 +58,14 @@ async def universal_exception_handler(request: Request, exc: Exception):
         },
     )
 
-# CORS — 开发模式下允许 Vite 开发服务器
+# CORS — 允许 Vite 开发服务器及 Electron 打包态 file://（Origin: null）
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+    allow_origins=[
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "null",
+    ],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -76,4 +80,4 @@ app.include_router(config_router.router, prefix="/api/config", tags=["config"])
 
 @app.get("/api/health")
 async def health():
-    return {"status": "ok", "version": "2.2.1"}
+    return {"status": "ok", "version": "2.2.2"}

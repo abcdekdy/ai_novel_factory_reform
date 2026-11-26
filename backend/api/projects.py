@@ -35,13 +35,7 @@ async def get_projects():
 @router.get("/{project_name:path}/summary")
 async def get_project_summary(project_name: str):
     """获取项目摘要"""
-    # 从 project_name 重建完整路径
-    projects = list_projects()
-    target = None
-    for p in projects:
-        if p.get("name") == project_name or p.get("path", "").endswith(project_name):
-            target = p.get("path")
-            break
+    target = _resolve_project_dir(project_name)
     if not target:
         raise HTTPException(status_code=404, detail="项目不存在")
 
@@ -141,14 +135,15 @@ async def export_txt(project_name: str):
     if not project_dir:
         raise HTTPException(status_code=404, detail="项目不存在")
     try:
+        safe_name = Path(project_dir).name
         output = Path(project_dir) / "exports"
         output.mkdir(exist_ok=True)
-        output_path = output / f"{project_name}.txt"
+        output_path = output / f"{safe_name}.txt"
         # export_to_* 在没有章节时返回 False；此前不检查，接口仍然回 ok=True，
         # 前端会打开一个不存在的文件。
         if not export_to_txt(project_dir, str(output_path)):
             raise HTTPException(status_code=400, detail="项目还没有已完成的章节，无法导出")
-        return {"ok": True, "path": str(output_path), "filename": f"{project_name}.txt"}
+        return {"ok": True, "path": str(output_path), "filename": f"{safe_name}.txt"}
     except HTTPException:
         raise
     except OSError as e:
@@ -162,12 +157,13 @@ async def export_markdown(project_name: str):
     if not project_dir:
         raise HTTPException(status_code=404, detail="项目不存在")
     try:
+        safe_name = Path(project_dir).name
         output = Path(project_dir) / "exports"
         output.mkdir(exist_ok=True)
-        output_path = output / f"{project_name}.md"
+        output_path = output / f"{safe_name}.md"
         if not export_to_markdown(project_dir, str(output_path)):
             raise HTTPException(status_code=400, detail="项目还没有已完成的章节，无法导出")
-        return {"ok": True, "path": str(output_path), "filename": f"{project_name}.md"}
+        return {"ok": True, "path": str(output_path), "filename": f"{safe_name}.md"}
     except HTTPException:
         raise
     except OSError as e:

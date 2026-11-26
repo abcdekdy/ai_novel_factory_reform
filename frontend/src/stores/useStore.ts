@@ -23,6 +23,7 @@ interface AppState {
   currentStage: PipelineStage
   overallProgress: number
   projectDir: string | null
+  totalChapters: number
 
   // 日志
   logs: LogEntry[]
@@ -53,6 +54,7 @@ interface AppState {
   // 章节
   chapters: ChapterMeta[]
   addChapter: (ch: ChapterMeta) => void
+  updateChapterContent: (chapterIndex: number, content: string) => void
   setChapters: (chapters: ChapterMeta[]) => void
 
   // 错误
@@ -100,6 +102,7 @@ export const useStore = create<AppState>((set, get) => ({
   currentStage: 'idle',
   overallProgress: 0,
   projectDir: null,
+  totalChapters: 0,
 
   logs: [],
   addLog: (entry) => set((state) => ({
@@ -109,9 +112,14 @@ export const useStore = create<AppState>((set, get) => ({
 
   agents: { ...DEFAULT_AGENTS },
   setAgentStatus: (name, status, progress) => set((state) => {
-    const existing = state.agents[name] || { name, displayName: name, status: 'idle', progress: 0, description: '' }
+    const existing = state.agents[name]
+    // 仅更新已知的 6 张 Agent 卡片，避免未知阶段名撑破 3×2 网格布局
+    if (!existing) return state
     // success 默认 progress=100
-    const nextProgress = progress ?? (status === 'success' ? 100 : existing.progress)
+    const nextProgress = Math.max(
+      0,
+      Math.min(100, progress ?? (status === 'success' ? 100 : existing.progress)),
+    )
     return {
       agents: {
         ...state.agents,
@@ -125,6 +133,9 @@ export const useStore = create<AppState>((set, get) => ({
     isRunning: false,
     currentStage: 'idle',
     overallProgress: 0,
+    projectDir: null,
+    totalChapters: 0,
+    currentProject: null,
     agents: { ...DEFAULT_AGENTS },
     worldView: null,
     outline: null,
@@ -152,12 +163,24 @@ export const useStore = create<AppState>((set, get) => ({
 
   chapters: [],
   addChapter: (ch: ChapterMeta) => set((state) => {
-    // 按 chapter_index 去重，避免重复添加
+    // 按 chapter_index 去重并更新，同时保持按章号升序
     const idx = ch.chapter_index
-    const exists = idx !== undefined && state.chapters.some((c) => c.chapter_index === idx)
-    if (exists) return state
-    return { chapters: [...state.chapters, ch] }
+    const existingIdx = idx !== undefined
+      ? state.chapters.findIndex((c) => c.chapter_index === idx)
+      : -1
+    const next = existingIdx >= 0
+      ? state.chapters.map((c, i) => (i === existingIdx ? { ...c, ...ch } : c))
+      : [...state.chapters, ch]
+    next.sort((a, b) => (a.chapter_index ?? 0) - (b.chapter_index ?? 0))
+    return { chapters: next }
   }),
+  updateChapterContent: (chapterIndex: number, content: string) => set((state) => ({
+    chapters: state.chapters.map((c) =>
+      c.chapter_index === chapterIndex
+        ? { ...c, content, word_count: content.length, revised: true }
+        : c
+    ),
+  })),
   setChapters: (chapters) => set({ chapters }),
 
   error: null,

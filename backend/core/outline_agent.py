@@ -117,6 +117,13 @@ class OutlineBuilderAgent(BaseAgent):
         # 粗大纲文本（用于 prompt）
         coarse_text = self._format_coarse_outline(outline_coarse)
 
+        factions_raw = world_view_info.get("factions", [])
+        factions_text = (
+            ", ".join(str(x) for x in factions_raw)
+            if isinstance(factions_raw, (list, tuple))
+            else str(factions_raw or "")
+        )
+
         user_prompt = f"""【小说标题】{world_view.get('title', '未命名')}
 【类型】{world_view.get('genre', '未知')}
 【世界观简介】{world_view.get('summary', '')}
@@ -124,7 +131,7 @@ class OutlineBuilderAgent(BaseAgent):
 【世界规则】{world_view_info.get('rules', '')}
 【时代背景】{world_view_info.get('era', '')}
 【地理设定】{world_view_info.get('location', '')}
-【主要势力】{', '.join(world_view_info.get('factions', []))}
+【主要势力】{factions_text}
 【历史背景】{world_view_info.get('history', '')}
 
 【核心冲突】{story_framework.get('conflict', '')}

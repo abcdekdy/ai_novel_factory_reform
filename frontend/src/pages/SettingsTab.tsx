@@ -159,6 +159,8 @@ export default function SettingsTab() {
         payload.api_key = config.api_key
       }
       await api.updateConfig(payload)
+      // 刷新已保存的脱敏状态，避免首次输入 API Key 后界面仍显示未设置
+      await loadConfig()
       // 然后测试
       const result = await api.testConnection()
       setTestResult({ ok: result.ok, message: result.message })
@@ -231,7 +233,9 @@ export default function SettingsTab() {
                 className="w-full px-4 py-2.5 rounded-apple glass-inset text-sm pr-10 focus:outline-none focus:ring-2 focus:ring-apple-blue/30"
               />
               <button
+                type="button"
                 onClick={() => setShowKey(!showKey)}
+                aria-label={showKey ? '隐藏 API Key' : '显示 API Key'}
                 className="absolute right-3 top-1/2 -translate-y-1/2 text-apple-text-muted hover:text-apple-text"
               >
                 {showKey ? <EyeOff size={16} /> : <Eye size={16} />}
@@ -265,18 +269,19 @@ export default function SettingsTab() {
           </div>
 
           {/* 测试连接 */}
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             <button
+              type="button"
               onClick={handleTest}
               disabled={testing || (!config.api_key && !config.api_key_set) || !config.base_url.trim() || !config.model.trim()}
-              className="px-4 py-2 rounded-apple bg-apple-blue/10 text-apple-blue text-sm font-medium hover:bg-apple-blue/20 transition-colors disabled:opacity-50 flex items-center gap-2"
+              className="shrink-0 px-4 py-2 rounded-apple bg-apple-blue/10 text-apple-blue text-sm font-medium hover:bg-apple-blue/20 transition-colors disabled:opacity-50 flex items-center gap-2"
             >
               {testing ? <Loader2 size={14} className="animate-spin" /> : <Zap size={14} />}
               测试连接
             </button>
             {testResult && (
-              <span className={`text-sm flex items-center gap-1 ${testResult.ok ? 'text-apple-success' : 'text-apple-error'}`}>
-                {testResult.ok ? <Check size={14} /> : <X size={14} />}
+              <span className={`text-sm flex items-center gap-1 select-text break-all ${testResult.ok ? 'text-apple-success' : 'text-apple-error'}`}>
+                {testResult.ok ? <Check size={14} className="shrink-0" /> : <X size={14} className="shrink-0" />}
                 {testResult.message}
               </span>
             )}
@@ -410,7 +415,7 @@ export default function SettingsTab() {
             </div>
           </div>
 
-          <div className="grid grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div>
               <label className="block text-sm text-apple-text-secondary mb-1.5">成本上限（美元）</label>
               <input

@@ -39,13 +39,13 @@ async def update_config(body: dict):
             parsed = urlparse(normalized_url)
             if parsed.scheme not in {"http", "https"} or not parsed.netloc:
                 raise HTTPException(status_code=422, detail="Base URL 必须是有效的 HTTP(S) 地址")
-        body["base_url"] = normalized_url
+        config["base_url"] = normalized_url
 
     model = body.get("model")
     if model is not None:
         if not isinstance(model, str):
             raise HTTPException(status_code=422, detail="模型名称必须是字符串")
-        body["model"] = model.strip()
+        config["model"] = model.strip()
 
     # 只允许更新已知字段，且必须通过类型/范围校验。
     # 此前只做白名单过滤：把 concurrency 写成 "abc" 也能存进去，随后流水线里

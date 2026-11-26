@@ -18,6 +18,7 @@ import {
   Loader2,
   X,
   Minus,
+  Plus,
   Check,
   Trash2,
 } from 'lucide-react'
@@ -33,6 +34,7 @@ const CARD_STAGGER = {
 }
 
 export default function ProjectsTab() {
+  const currentProject = useStore((s) => s.currentProject)
   const setCurrentProject = useStore((s) => s.setCurrentProject)
   const setWorldView = useStore((s) => s.setWorldView)
   const setOutline = useStore((s) => s.setOutline)
@@ -49,6 +51,7 @@ export default function ProjectsTab() {
   const [guidance, setGuidance] = useState('')
   const [batchCount, setBatchCount] = useState(5)
   const [submitting, setSubmitting] = useState(false)
+  const [modalError, setModalError] = useState<string | null>(null)
 
   // 恢复中的项目名
   const [resumingName, setResumingName] = useState<string | null>(null)
@@ -110,9 +113,8 @@ export default function ProjectsTab() {
   const handleResume = async (project: ProjectSummary) => {
     setResumingName(project.name)
     setError(null)
-    resetPipelineState() // 清除上一项目的状态
     try {
-      // 先检查流水线是否已在运行
+      // 先检查流水线是否已在运行（必须在 confirm 确认后再重置本地状态）
       const status = await api.pipelineStatus()
       if (status.is_running) {
         const confirmed = window.confirm('流水线已在运行中，是否停止当前流水线并恢复新的项目？')
@@ -123,6 +125,7 @@ export default function ProjectsTab() {
         await api.stopPipeline()
       }
 
+      resetPipelineState()
       await api.resumePipeline({ project_dir: project.path })
       // 恢复成功后跳转到工作台
       setActiveTab(1)
@@ -140,6 +143,13 @@ export default function ProjectsTab() {
     try {
       await api.deleteProject(project.name)
       setDeletingProject(null)
+      // 如果删除的是当前正在预览的项目，一并清空预览状态
+      if (currentProject?.path === project.path || currentProject?.name === project.name) {
+        setCurrentProject(null)
+        setWorldView(null)
+        setOutline(null)
+        setChapters([])
+      }
       // 从列表中移除
       setProjects((prev) => prev.filter((p) => p.path !== project.path))
     } catch (e) {
@@ -153,14 +163,14 @@ export default function ProjectsTab() {
   const handleConfirmContinuation = async () => {
     if (!continuationTarget) return
     if (!guidance.trim()) {
-      setError('请输入续写指引')
+      setModalError('请输入续写指引')
       return
     }
     setSubmitting(true)
+    setModalError(null)
     setError(null)
-    resetPipelineState() // 清除上一项目的状态
     try {
-      // 先检查流水线是否已在运行
+      // 先检查流水线是否已在运行（必须在 confirm 确认后再重置本地状态）
       const status = await api.pipelineStatus()
       if (status.is_running) {
         const confirmed = window.confirm('流水线已在运行中，是否停止当前流水线并启动续写？')
@@ -171,6 +181,7 @@ export default function ProjectsTab() {
         await api.stopPipeline()
       }
 
+      resetPipelineState()
       await api.continuePipeline({
         project_dir: continuationTarget.path,
         guidance: guidance.trim(),
@@ -179,10 +190,11 @@ export default function ProjectsTab() {
       setContinuationTarget(null)
       setGuidance('')
       setBatchCount(5)
+      setModalError(null)
       // 跳转到工作台
       setActiveTab(1)
     } catch (e) {
-      setError(`启动续写失败: ${e instanceof Error ? e.message : '未知错误'}`)
+      setModalError(`启动续写失败: ${e instanceof Error ? e.message : '未知错误'}`)
     } finally {
       setSubmitting(false)
     }
@@ -323,13 +335,18 @@ export default function ProjectsTab() {
             guidance={guidance}
             batchCount={batchCount}
             submitting={submitting}
-            onGuidanceChange={setGuidance}
+            errorMsg={modalError}
+            onGuidanceChange={(v) => {
+              setGuidance(v)
+              if (modalError) setModalError(null)
+            }}
             onBatchCountChange={setBatchCount}
             onConfirm={handleConfirmContinuation}
             onCancel={() => {
               setContinuationTarget(null)
               setGuidance('')
               setBatchCount(5)
+              setModalError(null)
             }}
           />
         )}
@@ -423,38 +440,38 @@ function ProjectCard({
       </div>
 
       {/* 操作按钮 */}
-      <div className="flex items-center gap-2 mt-auto">
+      <div className="flex items-center gap-1.5 mt-auto">
         <button
           onClick={onOpen}
-          className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-apple-sm
+          className="flex-1 flex items-center justify-center gap-1 py-2 px-2 rounded-apple-sm
             bg-apple-blue text-white text-xs font-medium hover:bg-apple-blue-hover
-            shadow-apple transition-colors"
+            shadow-apple transition-colors whitespace-nowrap"
         >
-          <BookOpen size={13} />
+          <BookOpen size={13} className="shrink-0" />
           打开
         </button>
         <button
           onClick={onResume}
           disabled={isResuming}
-          className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-apple-sm
+          className="flex-1 flex items-center justify-center gap-1 py-2 px-2 rounded-apple-sm
             bg-black/5 text-apple-text text-xs font-medium hover:bg-black/10
-            disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+            disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
         >
-          {isResuming ? <Loader2 size={13} className="animate-spin" /> : <Play size={13} />}
+          {isResuming ? <Loader2 size={13} className="animate-spin shrink-0" /> : <Play size={13} className="shrink-0" />}
           恢复
         </button>
         <button
           onClick={onContinue}
-          className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-apple-sm
+          className="flex-1 flex items-center justify-center gap-1 py-2 px-2 rounded-apple-sm
             bg-apple-success/10 text-apple-success text-xs font-medium
-            hover:bg-apple-success/20 transition-colors"
+            hover:bg-apple-success/20 transition-colors whitespace-nowrap"
         >
-          <PenTool size={13} />
+          <PenTool size={13} className="shrink-0" />
           续写
         </button>
         <button
           onClick={onDelete}
-          className="flex items-center justify-center w-8 py-2 rounded-apple-sm
+          className="shrink-0 flex items-center justify-center w-8 py-2 rounded-apple-sm
             text-apple-text-muted hover:text-apple-error hover:bg-apple-error/10
             transition-colors"
           title="删除项目"
@@ -472,6 +489,7 @@ function ContinuationModal({
   guidance,
   batchCount,
   submitting,
+  errorMsg,
   onGuidanceChange,
   onBatchCountChange,
   onConfirm,
@@ -481,6 +499,7 @@ function ContinuationModal({
   guidance: string
   batchCount: number
   submitting: boolean
+  errorMsg: string | null
   onGuidanceChange: (v: string) => void
   onBatchCountChange: (v: number) => void
   onConfirm: () => void
@@ -491,7 +510,7 @@ function ContinuationModal({
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4 backdrop-blur-sm"
       onClick={onCancel}
     >
       <motion.div
@@ -516,9 +535,16 @@ function ContinuationModal({
           </button>
         </div>
 
-        <p className="text-sm text-apple-text-secondary mb-5">
+        <p className="text-sm text-apple-text-secondary mb-4">
           为「<span className="font-medium text-apple-text">{projectName}</span>」生成新的章节批次。
         </p>
+
+        {errorMsg && (
+          <div className="mb-4 flex items-center gap-2 rounded-apple bg-apple-error/10 px-3 py-2 text-xs text-apple-error">
+            <AlertCircle size={14} className="shrink-0" />
+            <span className="flex-1 select-text">{errorMsg}</span>
+          </div>
+        )}
 
         {/* 续写指引输入 */}
         <div className="mb-4">
@@ -544,9 +570,11 @@ function ContinuationModal({
           </label>
           <div className="flex items-center gap-3">
             <button
+              type="button"
               onClick={() => onBatchCountChange(Math.max(1, batchCount - 1))}
+              disabled={batchCount <= 1}
               className="w-9 h-9 rounded-apple flex items-center justify-center
-                bg-black/5 hover:bg-black/10 text-apple-text transition-colors"
+                bg-black/5 hover:bg-black/10 text-apple-text disabled:opacity-30 transition-colors"
             >
               <Minus size={14} />
             </button>
@@ -554,11 +582,13 @@ function ContinuationModal({
               {batchCount}
             </div>
             <button
+              type="button"
               onClick={() => onBatchCountChange(Math.min(20, batchCount + 1))}
+              disabled={batchCount >= 20}
               className="w-9 h-9 rounded-apple flex items-center justify-center
-                bg-black/5 hover:bg-black/10 text-apple-text transition-colors"
+                bg-black/5 hover:bg-black/10 text-apple-text disabled:opacity-30 transition-colors"
             >
-              <PlusCircle size={14} />
+              <Plus size={14} />
             </button>
             <span className="text-xs text-apple-text-muted">章（1-20）</span>
           </div>

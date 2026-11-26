@@ -73,12 +73,21 @@ class EventBroker:
         # 排查用的追踪信息放到 DEBUG 级别。
         logger.debug("[EventBroker] publish: %s, queues=%d", event, len(queues))
         for q in queues:
-            # 线程安全：把 put 调度回 asyncio 事件循环
+            # 线程安全：把 put 调度回 asyncio 事件循环；队列满时丢弃最旧事件保留最新事件
             def _put(queue=q, p=payload):
                 try:
                     queue.put_nowait(p)
                 except asyncio.QueueFull:
-                    logger.warning("SSE QueueFull, dropping event %s", event)
+                    try:
+                        dropped = queue.get_nowait()
+                        logger.warning("SSE QueueFull, dropping oldest event %s for %s",
+                                       dropped.get("event"), event)
+                    except asyncio.QueueEmpty:
+                        pass
+                    try:
+                        queue.put_nowait(p)
+                    except asyncio.QueueFull:
+                        logger.warning("SSE QueueFull, dropping event %s", event)
             try:
                 loop.call_soon_threadsafe(_put)
             except RuntimeError:

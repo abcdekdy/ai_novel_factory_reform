@@ -133,6 +133,7 @@ class NovelPipeline:
         self._world_view_reviewing = False
 
         # ---- 章节收尾幂等标记 ----
+        self._chapter_lock = threading.Lock()
         self._chapters_finalized = False      # 所有章节 worker 是否已收尾
         self._evaluation_started = False      # 是否已进入评估（防止重复触发）
 
@@ -140,6 +141,7 @@ class NovelPipeline:
         self._continuation_outline = None     # 待审阅的续写大纲
         self._continuation_guidance = ""       # 用户给的本批续写指引
         self._continuation_batch = 0          # 本批批次号
+        self._continuation_batch_count = 5    # 本批计划章数（供重试续写大纲用）
         self._continuation_legacy = None      # 遗产包缓存
 
         self._outline_for_chapters = None     # 当前用于章节生成的大纲（可能是续写批次的）
@@ -730,15 +732,23 @@ class NovelPipeline:
     def _maybe_finalize_chapters(self):
         """所有章节都已完成时进入评估——且**只进入一次**。
 
-        收尾必须幂等：worker 计数一旦与实际线程数不一致（历史上就出现过），
-        或续写批次与旧章节混在同一张表里，非幂等的收尾会重复触发评估与适配，
-        把 token 成倍烧掉。
+        收尾必须幂等且线程安全：多个章节 worker 并发完成时，检查与置位
+        必须在同一把锁内完成，避免同时进入评估与适配把 token 成倍烧掉。
         """
-        if self._pending_chapter_workers > 0:
-            return
-        if getattr(self, "_chapters_finalized", False):
-            return
-        self._chapters_finalized = True
+        lock = getattr(self, "_chapter_lock", None)
+        if lock is not None:
+            with lock:
+                if self._pending_chapter_workers > 0:
+                    return
+                if getattr(self, "_chapters_finalized", False):
+                    return
+                self._chapters_finalized = True
+        else:
+            if self._pending_chapter_workers > 0:
+                return
+            if getattr(self, "_chapters_finalized", False):
+                return
+            self._chapters_finalized = True
         self._on_all_chapters_complete()
 
     def _on_all_chapters_complete(self):
@@ -899,33 +909,40 @@ class NovelPipeline:
 
 
     @staticmethod
-    def _fuzzy_find(text: str, anchor: str) -> int:
-        """在 text 里忽略空白与全半角标点差异地查找 anchor。"""
-        import re
+    def _fuzzy_find_span(text: str, anchor: str) -> tuple[int, int]:
+        """在 text 里忽略空白与全半角标点差异地查找 anchor，返回原文的 (start, end) 切片范围。"""
+        full = "，。！？；：“”‘’（）【】《》"
+        half = ",.!?;:\"\"''()[]<>"
+        trans = str.maketrans(full, half)
 
-        def _normalize(s: str) -> str:
-            s = re.sub(r"\s+", "", s)
-            full = "，。！？；：“”‘’（）【】《》"
-            half = ",.!?;:\"\"''()[]<>"
-            trans = str.maketrans(full, half)
-            return s.translate(trans)
+        norm_chars: list[str] = []
+        orig_indices: list[int] = []
+        for idx_ch, ch in enumerate(text):
+            if ch.isspace():
+                continue
+            norm_chars.append(ch.translate(trans))
+            orig_indices.append(idx_ch)
 
-        norm_text = _normalize(text)
-        norm_anchor = _normalize(anchor)
+        norm_text = "".join(norm_chars)
+        norm_anchor = "".join(
+            ch.translate(trans) for ch in anchor if not ch.isspace()
+        )
         if not norm_anchor:
-            return -1
+            return -1, -1
+
         idx = norm_text.find(norm_anchor)
         if idx == -1:
-            return -1
-        ti = 0
-        for ni in range(len(norm_text)):
-            if ti >= len(text):
-                break
-            if norm_text[ni] == _normalize(text[ti:ti + 1]):
-                if ni == idx:
-                    return ti
-                ti += 1
-        return -1
+            return -1, -1
+
+        start = orig_indices[idx]
+        end = orig_indices[idx + len(norm_anchor) - 1] + 1
+        return start, end
+
+    @staticmethod
+    def _fuzzy_find(text: str, anchor: str) -> int:
+        """在 text 里忽略空白与全半角标点差异地查找 anchor 起始位置。"""
+        start, _ = NovelPipeline._fuzzy_find_span(text, anchor)
+        return start
 
     @staticmethod
     def _apply_patches(content: str, patches: list, chapter_index: int) -> tuple:
@@ -944,14 +961,16 @@ class NovelPipeline:
                 continue
 
             pos = new_content.find(anchor)
-            if pos == -1:
-                pos = NovelPipeline._fuzzy_find(new_content, anchor)
-            if pos == -1:
+            if pos != -1:
+                start, end = pos, pos + len(anchor)
+            else:
+                start, end = NovelPipeline._fuzzy_find_span(new_content, anchor)
+            if start == -1:
                 failed.append(patch)
                 continue
 
-            new_content = (new_content[:pos] + replacement
-                           + new_content[pos + len(anchor):])
+            new_content = (new_content[:start] + replacement
+                           + new_content[end:])
             applied.append(patch)
             log_entries.append({
                 "reason": reason,
@@ -1219,9 +1238,10 @@ class NovelPipeline:
                                                     chapter_index, round_num,
                                                     issues, highlights)
 
+                    content_changed = revised_content != prev_content
                     chapter["content"] = revised_content
                     chapter["word_count"] = len(revised_content)
-                    chapter["revised"] = True
+                    chapter["revised"] = content_changed or bool(prev_revision_log)
                     chapter["revision_rounds"] = round_num
                     chapter.setdefault("revision_log", [])
                     chapter["revision_log"].extend(log_entries)
@@ -1234,7 +1254,7 @@ class NovelPipeline:
                     if self.project_dir:
                         save_chapter(self.project_dir, chapter_index, chapter)
 
-                    if round_num < max_rounds and result.get("revised", False):
+                    if round_num < max_rounds and result.get("revised", False) and content_changed:
                         eval_agent = QualityEvaluatorAgent(self.llm)
                         new_eval = eval_agent.run({
                             "content": revised_content,
@@ -1281,11 +1301,6 @@ class NovelPipeline:
                                 "Pipeline",
                                 f"第{chapter_index}章修订后仍存在字数硬伤"
                                 f"（patch 无法修复篇幅），停止修订")
-                        elif result.get("applied_count", 0) == 0:
-                            # 本轮 patch 一个都没命中（改了等于没改）→ 收敛
-                            self.signals.log_signal.emit(
-                                "Pipeline",
-                                f"第{chapter_index}章本轮 patch 零命中，判定收敛，停止修订")
                         elif new_hard < prev_hard or new_score > prev_score + 0.5:
                             # 确定性硬伤减少、或分数有实质提升 → 值得再来一轮。
                             # 优先信硬校验：它是确定性的，不像 LLM 打分有噪声。
@@ -1306,6 +1321,10 @@ class NovelPipeline:
                                 f"第{chapter_index}章修订后无实质提升"
                                 f"（硬伤 {prev_hard}→{new_hard}，分数 {prev_score}→{new_score}），"
                                 f"判定收敛，停止修订")
+                    elif round_num < max_rounds and result.get("revised", False) and not content_changed:
+                        self.signals.log_signal.emit(
+                            "Pipeline",
+                            f"第{chapter_index}章本轮正文未产生改动，判定收敛，停止修订")
                     elif round_num >= max_rounds:
                         self.signals.log_signal.emit(
                             "Pipeline",
@@ -1667,6 +1686,7 @@ class NovelPipeline:
         已经停掉的流水线又被推着往前走。
         """
         self.is_running = False
+        self.current_stage = "idle"
         self._world_view_reviewing = False
         self._outline_reviewing = False
         self._pending_world_view = None
@@ -1675,6 +1695,7 @@ class NovelPipeline:
         self._pending_resume_outline = None
         self._pause_requested = False
         self.signals.log_signal.emit("Pipeline", "⏹ 流水线已手动停止")
+        self.signals.pipeline_finished.emit({"stopped": True})
 
     # ===== 阶段重试 =====
 
@@ -1702,6 +1723,7 @@ class NovelPipeline:
         if not self.world_view:
             self.signals.log_signal.emit("Pipeline", "⚠️ 无法重试：缺少世界观数据")
             return False
+        resume_existing = self._pending_resume_outline
         self._pending_outline = None
         self._outline_reviewing = False
         self._failed_stage = None
@@ -1711,9 +1733,27 @@ class NovelPipeline:
         self._pipeline_thread = threading.Thread(
             target=self._build_outline,
             args=(self.world_view,),
+            kwargs={"resume_existing": resume_existing},
             daemon=True,
         )
         self._pipeline_thread.start()
+        return True
+
+    def retry_continuation_outline(self):
+        """重新生成本批次续写大纲（从续写审阅对话框或错误状态调用）"""
+        if not self.project_dir or not self._continuation_guidance:
+            self.signals.log_signal.emit("Pipeline", "⚠️ 无法重试续写大纲：缺少续写上下文")
+            return False
+        self._continuation_outline = None
+        self._failed_stage = None
+        self.is_running = False
+        self.signals.log_signal.emit("Pipeline", "🔄 重新生成续写大纲...")
+        self.continue_from_project(
+            self.project_dir,
+            self._continuation_guidance,
+            batch_chapter_count=getattr(self, "_continuation_batch_count", 5),
+            chapter_length=getattr(self, "_chapter_length", None),
+        )
         return True
 
     def retry_current_stage(self):
@@ -1723,10 +1763,28 @@ class NovelPipeline:
             return self.retry_world_view()
         elif stage in ("outline_generation",):
             return self.retry_outline()
+        elif stage in ("continuation_outline",):
+            return self.retry_continuation_outline()
         elif stage in ("chapter_generation",):
             # 章节阶段的失败通常是单章模型调用异常或"世界观缺大纲"。
             # 这里补生成缺失章节即可，不必让用户从头开始。
             return self.retry_chapter_generation()
+        elif stage in ("quality_evaluation",):
+            # 全部章节失败在 _evaluate_chapters 里报错时，current_stage 已切到 quality_evaluation；
+            # 若存在失败/缺失章节，优先补章，否则直接重跑评估。
+            has_failed = any(c.get("status") == "error" for c in self.chapters)
+            if has_failed or not self.chapters:
+                return self.retry_chapter_generation()
+            self._failed_stage = None
+            self.is_running = True
+            new_only = bool(getattr(self, "_continuation_new_indices", None))
+            self._pipeline_thread = threading.Thread(
+                target=self._evaluate_chapters,
+                kwargs={"new_only": new_only},
+                daemon=True,
+            )
+            self._pipeline_thread.start()
+            return True
         else:
             self.signals.log_signal.emit(
                 "Pipeline", f"⚠️ 阶段 '{stage}' 不支持重试，请重新开始流水线")
@@ -1882,7 +1940,7 @@ class NovelPipeline:
                 "previous_chapter_summary": previous.get("summary", ""),
                 "outline_chapter": outline_chapter,
                 "outline_context": self._build_outline_context(),
-                "character_arcs": self.outline.get("character_arcs", {}),
+                "character_arcs": (self.outline or {}).get("character_arcs", {}),
             }
             threading.Thread(
                 target=self._gen_chapter_worker,
@@ -2018,6 +2076,7 @@ class NovelPipeline:
         self.world_view = world_view
         self._chapter_length = chapter_length
         self._continuation_guidance = guidance
+        self._continuation_batch_count = batch_chapter_count
         # 上一部作品（或上一次运行）的状态必须清干净：评分不清会把旧书的分数
         # 算进本书均分；大纲不清会让本批章节拿到别的书的角色弧线。
         self.outline = load_outline(project_dir)
@@ -2069,16 +2128,29 @@ class NovelPipeline:
                     "batch_chapter_count": batch_chapter_count,
                 })
 
+                chapters_list = batch_outline.get("chapters") if isinstance(batch_outline, dict) else None
+                if not isinstance(batch_outline, dict) or ("error" in batch_outline and not chapters_list):
+                    err_msg = (batch_outline.get("error") if isinstance(batch_outline, dict) else "返回格式异常")
+                    self._handle_error(f"续写大纲生成失败: {err_msg}")
+                    return
+                if not isinstance(chapters_list, list) or not chapters_list:
+                    self._handle_error("续写大纲未包含任何章节，请重试")
+                    return
+
                 # 保存批次大纲
                 save_batch_outline(project_dir, self._continuation_batch, batch_outline)
                 self._continuation_outline = batch_outline
                 self._outline_for_chapters = batch_outline
 
                 # 计算本批章节范围
-                batch_start = batch_outline.get("outline_meta", {}).get("chapter_start", 0)
-                batch_count = batch_outline.get("outline_meta", {}).get("total_chapters", 0)
-                self._continuation_new_indices = list(range(batch_start, batch_start + batch_count))
-                self._continuation_old_count = batch_start - 1
+                batch_start = batch_outline.get("outline_meta", {}).get("chapter_start", 1)
+                batch_count = len(chapters_list)
+                self._continuation_new_indices = [
+                    ch.get("chapter_index", batch_start + idx)
+                    for idx, ch in enumerate(chapters_list)
+                    if isinstance(ch, dict)
+                ]
+                self._continuation_old_count = max(batch_start - 1, 0)
 
                 self.signals.continuation_outline_ready.emit(batch_outline)
                 self.signals.stage_completed.emit("续写大纲生成")
@@ -2259,9 +2331,13 @@ class NovelPipeline:
         self.signals.stage_started.emit("章节生成")
 
         meta = outline.get("outline_meta") or {}
-        batch_start = meta.get("chapter_start", 1)
-        chapter_count = meta.get("total_chapters", 0) or len(outline.get("chapters", []))
-        existing_count = batch_start - 1
+        chapters_list = [ch for ch in (outline.get("chapters") or []) if isinstance(ch, dict)]
+        if not chapters_list:
+            self._handle_error("续写大纲中没有可生成的章节，请重新生成续写大纲")
+            return
+        batch_start = meta.get("chapter_start") or chapters_list[0].get("chapter_index", 1)
+        chapter_count = len(chapters_list)
+        existing_count = max(batch_start - 1, 0)
 
         self.signals.log_signal.emit(
             "Pipeline",
@@ -2270,15 +2346,17 @@ class NovelPipeline:
         outline_context = self._build_continuation_outline_context()
         outline_detail_map = {
             ch.get("chapter_index"): ch
-            for ch in outline.get("chapters", [])
-            if isinstance(ch, dict)
+            for ch in chapters_list
         }
 
         existing_chapters = load_all_chapters_map(self.project_dir)
         self._merge_existing_chapters(existing_chapters)
         existing_count = len([i for i in existing_chapters if isinstance(i, int)])
         self._continuation_old_count = existing_count
-        self._continuation_new_indices = list(range(batch_start, batch_start + chapter_count))
+        self._continuation_new_indices = [
+            ch.get("chapter_index", batch_start + i)
+            for i, ch in enumerate(chapters_list)
+        ]
 
         import threading
         concurrency = self.config.get("concurrency", 3)
@@ -2297,7 +2375,7 @@ class NovelPipeline:
         active_outline = self._active_outline() or outline
         character_arcs = active_outline.get("character_arcs", {}) or {}
 
-        for i, outline_entry in enumerate(outline.get("chapters", [])):
+        for i, outline_entry in enumerate(chapters_list):
             chapter_index = outline_entry.get("chapter_index", batch_start + i)
 
             prev_summary = ""

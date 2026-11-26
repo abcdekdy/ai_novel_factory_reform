@@ -19,6 +19,7 @@ import {
   Wand2,
   ChevronRight,
   AlertCircle,
+  CheckCircle2,
   X,
 } from 'lucide-react'
 import type { WorldView, Outline, ChapterMeta } from '../types'
@@ -39,6 +40,7 @@ const FADE_VARIANTS = {
 
 export default function PreviewTab() {
   const currentProject = useStore((s) => s.currentProject)
+  const projectDir = useStore((s) => s.projectDir)
   const worldView = useStore((s) => s.worldView)
   const outline = useStore((s) => s.outline)
   const chapters = useStore((s) => s.chapters)
@@ -48,8 +50,17 @@ export default function PreviewTab() {
   const [selectedChapter, setSelectedChapter] = useState<number>(0)
   const [exporting, setExporting] = useState<'txt' | 'markdown' | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
 
-  const hasData = !!(worldView || outline || chapters.length > 0)
+  const hasWorldView = !!(worldView && Object.keys(worldView).length > 0)
+  const hasOutline = !!(outline && ((outline.chapters && outline.chapters.length > 0) || (outline.consistency_rules && outline.consistency_rules.length > 0)))
+  const hasData = hasWorldView || hasOutline || chapters.length > 0
+
+  // 优先用 currentProject.name，否则从刚完成的 projectDir 推导目录名（支持生成后直接导出）
+  const resolvedProjectName = currentProject?.name || (
+    projectDir ? projectDir.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || '' : ''
+  )
+  const canExport = Boolean(resolvedProjectName && chapters.length > 0)
 
   // 确保选中索引不越界
   useEffect(() => {
@@ -60,16 +71,21 @@ export default function PreviewTab() {
 
   // 导出处理
   const handleExport = async (format: 'txt' | 'markdown') => {
-    if (!currentProject) {
-      setError('请先从项目库打开一个项目')
+    if (!resolvedProjectName) {
+      setError('请先从项目库打开一个项目，或等待当前生成完成')
+      return
+    }
+    if (chapters.length === 0) {
+      setError('该项目还没有已完成的章节，无法导出')
       return
     }
     setExporting(format)
     setError(null)
+    setNotice(null)
     try {
       const res = format === 'txt'
-        ? await api.exportTxt(currentProject.name)
-        : await api.exportMarkdown(currentProject.name)
+        ? await api.exportTxt(resolvedProjectName)
+        : await api.exportMarkdown(resolvedProjectName)
 
       // 用系统默认程序打开导出的文件（Electron 环境）
       const electronApi = window.electronAPI
@@ -77,10 +93,12 @@ export default function PreviewTab() {
         const result = await electronApi.openPath(res.path)
         if (result?.ok === false) {
           setError(`导出成功，但打开文件失败: ${result.message || ''}（文件位置: ${res.path}）`)
+        } else {
+          setNotice(`已导出并打开：${res.path}`)
         }
       } else {
-        // 非 Electron 环境（浏览器调试）：提示文件位置
-        setError(`已导出到: ${res.path}`)
+        // 非 Electron 环境（浏览器调试）：用绿色成功提示而非红色报错
+        setNotice(`已导出到：${res.path}`)
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : '导出失败')
@@ -125,20 +143,22 @@ export default function PreviewTab() {
         <div className="flex items-center gap-2">
           <button
             onClick={() => handleExport('txt')}
-            disabled={exporting !== null || !hasData}
+            disabled={exporting !== null || !canExport}
+            title={!canExport ? '需打开已有章节的项目才可导出' : '导出为 TXT'}
             className="flex items-center gap-1.5 px-3.5 py-2 rounded-apple-sm bg-black/5
               text-apple-text text-sm font-medium hover:bg-black/10
-              disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+              disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
           >
             <FileText size={14} />
             导出 TXT
           </button>
           <button
             onClick={() => handleExport('markdown')}
-            disabled={exporting !== null || !hasData}
+            disabled={exporting !== null || !canExport}
+            title={!canExport ? '需打开已有章节的项目才可导出' : '导出为 Markdown'}
             className="flex items-center gap-1.5 px-3.5 py-2 rounded-apple-sm bg-apple-blue
               text-white text-sm font-medium hover:bg-apple-blue-hover shadow-apple
-              disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+              disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
           >
             {exporting === 'markdown' ? (
               <motion.div animate={{ rotate: 360 }} transition={{ repeat: Infinity, duration: 1, ease: 'linear' }}>
@@ -152,17 +172,33 @@ export default function PreviewTab() {
         </div>
       </header>
 
-      {/* 错误提示 */}
+      {/* 成功 / 错误提示 */}
       <AnimatePresence>
+        {notice && (
+          <motion.div
+            key="preview-notice"
+            initial={{ opacity: 0, y: -8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            className="mb-4 flex items-center gap-2 px-4 py-3 rounded-apple bg-apple-success/10 text-apple-success text-sm shrink-0"
+          >
+            <CheckCircle2 size={16} className="shrink-0" />
+            <span className="flex-1 select-text break-all">{notice}</span>
+            <button onClick={() => setNotice(null)} className="text-apple-success/60 hover:text-apple-success">
+              <X size={14} />
+            </button>
+          </motion.div>
+        )}
         {error && (
           <motion.div
+            key="preview-error"
             initial={{ opacity: 0, y: -8 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -8 }}
             className="mb-4 flex items-center gap-2 px-4 py-3 rounded-apple bg-apple-error/10 text-apple-error text-sm shrink-0"
           >
-            <AlertCircle size={16} />
-            <span className="flex-1">{error}</span>
+            <AlertCircle size={16} className="shrink-0" />
+            <span className="flex-1 select-text break-all">{error}</span>
             <button onClick={() => setError(null)} className="text-apple-error/60 hover:text-apple-error">
               <X size={14} />
             </button>
@@ -183,10 +219,18 @@ export default function PreviewTab() {
               animate="animate"
               exit="exit"
               transition={{ duration: 0.2, ease: [0.25, 0.46, 0.45, 0.94] }}
-              className="h-full overflow-y-auto pr-1"
+              className={activeTab === 'chapters' ? 'h-full overflow-hidden' : 'h-full overflow-y-auto pr-1'}
             >
-              {activeTab === 'world' && worldView && <WorldViewContent data={worldView} />}
-              {activeTab === 'outline' && outline && <OutlineContent data={outline} />}
+              {activeTab === 'world' && (
+                hasWorldView && worldView
+                  ? <WorldViewContent data={worldView} />
+                  : <div className="h-full flex items-center justify-center text-apple-text-muted text-sm">暂无世界观数据</div>
+              )}
+              {activeTab === 'outline' && (
+                hasOutline && outline
+                  ? <OutlineContent data={outline} />
+                  : <div className="h-full flex items-center justify-center text-apple-text-muted text-sm">暂无详细大纲数据</div>
+              )}
               {activeTab === 'chapters' && (
                 <ChaptersContent
                   chapters={chapters}

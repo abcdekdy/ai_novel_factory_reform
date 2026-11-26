@@ -86,10 +86,17 @@ async def resume_pipeline(body: dict):
 
     try:
         pipeline = _get_pipeline()
+        if pipeline.is_running:
+            raise HTTPException(
+                status_code=409,
+                detail="流水线已在运行中，请先暂停或停止后再恢复项目"
+            )
         pipeline.initialize()
         pipeline.resume_from_project(project_dir)
         return {"ok": True, "message": "流水线已恢复"}
-    except (RuntimeError, json.JSONDecodeError, OSError) as e:
+    except HTTPException:
+        raise
+    except (RuntimeError, ValueError, json.JSONDecodeError, OSError) as e:
         raise HTTPException(status_code=400, detail=str(e))
 
 
@@ -107,9 +114,16 @@ async def continue_pipeline(body: dict):
 
     try:
         pipeline = _get_pipeline()
+        if pipeline.is_running:
+            raise HTTPException(
+                status_code=409,
+                detail="流水线已在运行中，请先暂停或停止后再启动续写"
+            )
         pipeline.initialize()
         pipeline.continue_from_project(project_dir, guidance, batch_chapter_count)
         return {"ok": True, "message": "续写大纲生成中"}
+    except HTTPException:
+        raise
     except (RuntimeError, ValueError) as e:
         raise HTTPException(status_code=400, detail=str(e))
 
@@ -214,6 +228,21 @@ async def retry_outline():
         if not ok:
             raise HTTPException(status_code=400, detail="无法重试大纲：缺少世界观数据")
         return {"ok": True, "message": "大纲重新生成中"}
+    except HTTPException:
+        raise
+    except (RuntimeError, ValueError) as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/retry-continuation")
+async def retry_continuation():
+    """重新生成续写大纲（续写审阅对话框调用）"""
+    try:
+        pipeline = _get_pipeline()
+        ok = pipeline.retry_continuation_outline()
+        if not ok:
+            raise HTTPException(status_code=400, detail="无法重试续写大纲：缺少续写上下文")
+        return {"ok": True, "message": "续写大纲重新生成中"}
     except HTTPException:
         raise
     except (RuntimeError, ValueError) as e:
